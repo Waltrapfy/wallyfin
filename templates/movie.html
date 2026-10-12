@@ -1,0 +1,24 @@
+{{define "content"}}
+    <a href="/" style="display:inline-block;margin-bottom:1rem;color:#aaa">&larr; {{.T "show.back"}}</a>
+    <div class="metadata-placeholder">
+        {{if .MovieDetail.PosterURL}}
+            <div class="cover-placeholder" style="background-image:url('{{.MovieDetail.PosterURL}}');border:none"></div>
+        {{else}}
+            <div class="cover-placeholder">{{.T "show.no_cover"}}</div>
+        {{end}}
+        <div class="info-placeholder">
+            <h1 style="margin-top:0">{{.MovieDetail.Name}}</h1>
+            {{if .MovieDetail.Overview}}
+                <p style="line-height:1.6;color:#ccc">{{.MovieDetail.Overview}}</p>
+            {{else}}
+                <p>{{.T "show.no_overview"}}</p>
+            {{end}}
+            {{if .MovieDetail.PlayPath}}
+                <div style="margin-top:1.2rem">
+                    <a class="play-btn" href="/play?file={{.MovieDetail.PlayPath}}&type=movie">▶ {{.T "show.play"}}</a>
+                    {{if .MovieDetail.IsWatched}}<span class="watched-badge">✔ {{.T "show.watched"}}</span>{{end}}
+                </div>
+            {{end}}
+        </div>
+    </div>
+{{end}}

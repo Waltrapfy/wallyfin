@@ -7,13 +7,33 @@
             {{range .Shows}}
                 <a href="/show?name={{.Name}}" class="show-card">
                     {{if .PosterURL}}
-                        <div class="show-poster" style="background-image: url('{{.PosterURL}}');"></div>
+                        <div class="show-poster" style="background-image:url('{{.PosterURL}}')"></div>
                     {{else}}
-                        <div class="show-poster" style="display:flex;align-items:center;justify-content:center;color:#666;">{{$.T "home.no_cover"}}</div>
+                        <div class="show-poster" style="display:flex;align-items:center;justify-content:center;color:#666">{{$.T "home.no_cover"}}</div>
                     {{end}}
                     <div class="show-title">{{.Name}}</div>
                 </a>
             {{end}}
         </div>
+    {{end}}
+
+    {{if .MoviesEnabled}}
+        <h2 style="margin-top:2.5rem">{{.T "home.movies_title"}}</h2>
+        {{if not .Movies}}
+            <p>{{.T "home.movies_empty"}}</p>
+        {{else}}
+            <div class="shows-grid">
+                {{range .Movies}}
+                    <a href="/movie?name={{.Name}}" class="show-card">
+                        {{if .PosterURL}}
+                            <div class="show-poster" style="background-image:url('{{.PosterURL}}')"></div>
+                        {{else}}
+                            <div class="show-poster" style="display:flex;align-items:center;justify-content:center;color:#666">{{$.T "home.no_cover"}}</div>
+                        {{end}}
+                        <div class="show-title">{{.Name}}</div>
+                    </a>
+                {{end}}
+            </div>
+        {{end}}
     {{end}}
 {{end}}
