@@ -110,6 +110,8 @@ type PageData struct {
 	User *User
 	AllUsers []User
 	Error, Success, PlayPath, MediaPrefix, Language, TMDBKey string
+	VLCURL template.URL
+	StreamURL string
 	ShowDetail *ShowDetail
 	MovieDetail *MovieDetail
 }
@@ -171,14 +173,22 @@ func main() {
 func initDB() {
 	os.MkdirAll(dataDir, 0755)
 	var err error
-	db, err = sql.Open("sqlite", filepath.Join(dataDir, "wallyfin.db"))
-	if err != nil { log.Fatal(err) }
+	// Hinzugefügt: busy_timeout und WAL-Modus für SQLite
+	dbPath := filepath.Join(dataDir, "wallyfin.db?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+	db, err = sql.Open("sqlite", dbPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	db.SetMaxOpenConns(1) // Verhindert 'database is locked' Fehler bei SQLite
+
 	db.Exec(`CREATE TABLE IF NOT EXISTS users(username TEXT PRIMARY KEY, password_hash TEXT, is_admin BOOLEAN)`)
 	db.Exec(`CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, username TEXT)`)
 	db.Exec(`CREATE TABLE IF NOT EXISTS watch_history(username TEXT, episode_path TEXT, PRIMARY KEY(username, episode_path))`)
 	db.Exec(`CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT)`)
-	setIfMissing("language", "de"); setIfMissing("tmdb_key", "")
-	var c int; db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&c)
+	setIfMissing("language", "de")
+	setIfMissing("tmdb_key", "")
+	var c int
+	db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&c)
 	if c == 0 {
 		u, p := env("WALLYFIN_ADMIN_USER", "admin"), env("WALLYFIN_ADMIN_PASSWORD", "admin")
 		h, _ := bcrypt.GenerateFromPassword([]byte(p), bcrypt.DefaultCost)
@@ -390,7 +400,7 @@ func handleMovie(w http.ResponseWriter, r *http.Request) {
 	for _, e := range ents {
 		if !e.IsDir() && isVid(e.Name()) {
 			p := name + "/" + e.Name()
-			det.PlayPath = p
+		det.PlayPath = p
 			det.IsWatched = watched(u.Username, "movie:"+p)
 			break
 		}
@@ -408,12 +418,24 @@ func handlePlay(w http.ResponseWriter, r *http.Request) {
 		key = "movie:" + file
 		prefix = "/movies-media/"
 	}
-	if file != "" { db.Exec(`INSERT OR IGNORE INTO watch_history(username,episode_path) VALUES(?,?)`, u.Username, key) }
+	if file != "" { 
+		db.Exec(`INSERT OR IGNORE INTO watch_history(username,episode_path) VALUES(?,?)`, u.Username, key) 
+	}
 	d := base(u)
 	d.PlayPath = file
 	d.MediaPrefix = prefix
+
+	// --- Echte, saubere Stream-URL generieren (mit maskierten Leerzeichen) ---
+	scheme := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		scheme = "https"
+	}
+	escapedPath := (&url.URL{Path: prefix + file}).EscapedPath()
+	d.StreamURL = fmt.Sprintf("%s://%s%s", scheme, r.Host, escapedPath)
+	// -------------------------------------------------------------------------
+
 	render(w, "play.html", d)
-}
+} 
 
 func handleProfile(w http.ResponseWriter, r *http.Request) {
 	u := user(r); if u == nil { http.Redirect(w, r, "/login", http.StatusSeeOther); return }
@@ -421,20 +443,66 @@ func handleProfile(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleChangePassword(w http.ResponseWriter, r *http.Request) {
-	u := user(r); if u == nil { http.Redirect(w, r, "/login", http.StatusSeeOther); return }
+	u := user(r)
+	if u == nil {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
 	d := base(u)
-	if r.Method != "POST" { http.Redirect(w, r, "/profile", http.StatusSeeOther); return }
-	oldP, newP, conf := r.FormValue("old_password"), r.FormValue("new_password"), r.FormValue("confirm_password")
-	if len(newP) < 4 { d.Error = d.T("profile.password_short"); render(w, "profile.html", d); return }
-	if newP != conf { d.Error = d.T("profile.password_mismatch"); render(w, "profile.html", d); return }
+	if r.Method != "POST" {
+		http.Redirect(w, r, "/profile", http.StatusSeeOther)
+		return
+	}
+
+	oldP := r.FormValue("old_password")
+	newP := r.FormValue("new_password")
+	conf := r.FormValue("confirm_password")
+
+	if len(newP) < 4 {
+		d.Error = d.T("profile.password_short")
+		render(w, "profile.html", d)
+		return
+	}
+	if newP != conf {
+		d.Error = d.T("profile.password_mismatch")
+		render(w, "profile.html", d)
+		return
+	}
+
 	var hash string
 	err := db.QueryRow(`SELECT password_hash FROM users WHERE username=?`, u.Username).Scan(&hash)
 	if err != nil || bcrypt.CompareHashAndPassword([]byte(hash), []byte(oldP)) != nil {
-		d.Error = d.T("profile.password_wrong"); render(w, "profile.html", d); return
+		d.Error = d.T("profile.password_wrong")
+		render(w, "profile.html", d)
+		return
 	}
-	nh, _ := bcrypt.GenerateFromPassword([]byte(newP), bcrypt.DefaultCost)
-	db.Exec(`UPDATE users SET password_hash=? WHERE username=?`, string(nh), u.Username)
-	d.Success = d.T("profile.password_changed"); render(w, "profile.html", d)
+
+	nh, err := bcrypt.GenerateFromPassword([]byte(newP), bcrypt.DefaultCost)
+	if err != nil {
+		log.Printf("Error generating hash: %v\n", err)
+		d.Error = "Fehler beim Erstellen des Passwort-Hashes."
+		render(w, "profile.html", d)
+		return
+	}
+
+	res, err := db.Exec(`UPDATE users SET password_hash=? WHERE username=?`, string(nh), u.Username)
+	if err != nil {
+		log.Printf("DB Error updating password for %s: %v\n", u.Username, err)
+		d.Error = "Datenbankfehler: Passwort konnte nicht gespeichert werden."
+		render(w, "profile.html", d)
+		return
+	}
+
+	rows, _ := res.RowsAffected()
+	if rows == 0 {
+		log.Printf("Warning: No rows updated for user %s\n", u.Username)
+		d.Error = "Benutzer nicht gefunden oder keine Änderung vorgenommen."
+		render(w, "profile.html", d)
+		return
+	}
+
+	d.Success = d.T("profile.password_changed")
+	render(w, "profile.html", d)
 }
 
 func handleAdmin(w http.ResponseWriter, r *http.Request) {

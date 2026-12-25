@@ -1,9 +1,37 @@
 {{define "content"}}
     <a href="javascript:history.back()" style="display:inline-block;margin-bottom:1rem;color:#aaa">&larr; {{.T "play.back"}}</a>
     <div class="player-wrap">
-        <video controls autoplay playsinline webkit-playsinline>
+        <video controls autoplay playsinline webkit-playsinline style="width:100%; border-radius: 8px;">
             <source src="{{.MediaPrefix}}{{.PlayPath}}">
             {{.T "play.unsupported"}}
         </video>
+
+        <div style="margin-top: 15px; text-align: center;">
+            <button onclick="playInVLC()"
+               style="background: #e65100; color: #ffffff; padding: 12px 22px; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; box-shadow: 0 4px 10px rgba(0,0,0,0.3); font-size: 0.95rem;">
+               🟧 In VLC öffnen (iOS & Android)
+            </button>
+        </div>
     </div>
+
+    <script>
+    function playInVLC() {
+        const streamUrl = "{{.StreamURL}}";
+        const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+        const isAndroid = /Android/.test(navigator.userAgent);
+
+        if (isIOS) {
+            // Offizielles Apple VLC x-callback Protokoll
+            window.location.href = "vlc-x-callback://x-callback-url/stream?url=" + encodeURIComponent(streamUrl);
+        } else if (isAndroid) {
+            // Nativer Android Intent (kompatibel mit F-Droid & PlayStore VLC)
+            const noProto = streamUrl.replace(/^https?:\/\//, '');
+            const scheme = streamUrl.startsWith('https') ? 'https' : 'http';
+            window.location.href = "intent://" + noProto + "#Intent;scheme=" + scheme + ";type=video/*;package=org.videolan.vlc;end";
+        } else {
+            // Desktop Fallback
+            window.location.href = "vlc://" + streamUrl;
+        }
+    }
+    </script>
 {{end}}
